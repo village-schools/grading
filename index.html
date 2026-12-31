@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photo grading</title>
+<meta name="theme-color" content="#1C2E5A">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root {
+    --paper: #F6F8FA; --sheet: #FFFFFF; --ink: #1C2E5A; --rule: #DCE5F2; --margin: #C4302B; --muted: #56657D;
+    --done: #1F7A3D; --done-bg: #E6F2EA; --check: #9A5800; --check-bg: #FBF0DD; --wrong: #B42318; --wrong-bg: #FBE7E5;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 17px; line-height: 1.5;
+    color: var(--ink); background: var(--paper) repeating-linear-gradient(to bottom, transparent 0 31px, var(--rule) 31px 32px);
+  }
+  main { max-width: 640px; min-height: 100vh; margin: 0 auto; padding: 28px 18px 56px 24px; border-left: 3px solid var(--margin); }
+  h1 { font-size: 2rem; line-height: 1.15; margin: 0; }
+  h2 { font-size: 1.15rem; margin: 0; }
+  .sw { display: block; color: var(--muted); font-weight: 400; font-size: .9em; }
+  h1 .sw { font-size: 1.05rem; margin-top: 4px; }
+  .who-line { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin: 14px 0 0; }
+  .linkish { padding: 8px 0; font: inherit; font-size: .95rem; color: var(--ink); text-decoration: underline; background: none; border: 0; cursor: pointer; }
+  .step { margin-top: 22px; }
+  .step-label { display: flex; gap: 10px; align-items: flex-start; font-weight: 700; font-size: 1.1rem; }
+  .num { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; margin-top: 1px; border-radius: 50%; background: var(--ink); color: #fff; font-size: .95rem; }
+  select, input[type=text] { width: 100%; margin-top: 8px; padding: 12px 14px; font: inherit; font-size: 1.05rem; color: var(--ink); background: var(--sheet); border: 2px solid var(--ink); border-radius: 10px; }
+  #code { text-transform: uppercase; letter-spacing: .12em; }
+  select:disabled { opacity: .5; }
+  :focus-visible { outline: 3px solid var(--margin); outline-offset: 2px; }
+  .help { margin: 6px 0 0; color: var(--muted); font-size: .95rem; }
+  .pick { display: block; margin-top: 8px; padding: 22px 16px; text-align: center; font-weight: 700; font-size: 1.1rem; cursor: pointer; background: var(--sheet); border: 2px dashed var(--ink); border-radius: 14px; }
+  .pick:focus-within { outline: 3px solid var(--margin); outline-offset: 3px; }
+  .pick .hint { display: block; margin-top: 8px; font-weight: 400; font-size: .92rem; color: var(--muted); }
+  .hidden-input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+  .thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .thumbs img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid var(--rule); }
+  .go { display: block; width: 100%; margin-top: 24px; padding: 16px; font: inherit; font-weight: 700; font-size: 1.15rem; cursor: pointer; color: #fff; background: var(--ink); border: 0; border-radius: 12px; }
+  .go .sw { color: #C9D3E6; }
+  .go:disabled { opacity: .45; cursor: not-allowed; }
+  .msg { margin-top: 12px; color: var(--wrong); font-weight: 700; }
+  .msg:empty { display: none; }
+  .results { display: grid; gap: 16px; margin-top: 28px; }
+  .card { padding: 14px; background: var(--sheet); border: 1px solid var(--rule); border-left: 6px solid var(--muted); border-radius: 12px; }
+  .card.done { border-left-color: var(--done); }
+  .card.check { border-left-color: var(--check); }
+  .card.fail { border-left-color: var(--wrong); }
+  .card-top { display: flex; gap: 12px; align-items: center; }
+  .card-top img { flex: none; width: 56px; height: 56px; object-fit: cover; border-radius: 8px; }
+  .card-top a { margin-left: auto; color: var(--ink); white-space: nowrap; }
+  .who { font-weight: 700; font-size: 1.1rem; }
+  .status { color: var(--muted); font-size: .95rem; }
+  .save-all { width: 100%; margin-top: 14px; padding: 12px; font: inherit; font-weight: 700; cursor: pointer; color: #fff; background: var(--check); border: 0; border-radius: 10px; }
+  .save-all:disabled { opacity: .5; }
+  .list { margin-top: 10px; }
+  .row { border-top: 1px solid var(--rule); }
+  details.row summary { display: flex; justify-content: space-between; gap: 12px; align-items: center; min-height: 44px; padding: 10px 2px; cursor: pointer; list-style: none; }
+  details.row summary::-webkit-details-marker { display: none; }
+  details.row[open] { padding-bottom: 12px; }
+  .name { font-weight: 700; }
+  .pts { font-weight: 700; color: var(--done); white-space: nowrap; }
+  .pts small { font-weight: 400; color: var(--muted); }
+  .tag { font-size: .9rem; color: var(--muted); white-space: nowrap; }
+  .tag.absent { color: var(--check); font-weight: 700; }
+  .row.check { margin-top: 10px; padding: 12px; background: var(--check-bg); border: 0; border-radius: 10px; }
+  .row.check + .row.check { margin-top: 8px; }
+  .written { font-size: .9rem; color: var(--muted); }
+  .reason { margin: 2px 0 0; color: var(--check); font-weight: 700; font-size: .95rem; }
+  .row.check select { margin-top: 10px; padding: 10px 12px; font-size: 1rem; }
+  .answers { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; margin-top: 10px; }
+  .ans { padding: 4px 0; text-align: center; font-weight: 700; background: var(--paper); border-radius: 6px; }
+  .ans small { display: block; font-weight: 400; font-size: .7rem; color: var(--muted); }
+  .ans.right { background: var(--done-bg); color: var(--done); }
+  .ans.wrong { background: var(--wrong-bg); color: var(--wrong); }
+  .fix .ans { padding: 0; background: none; }
+  .fix input { width: 100%; padding: 9px 0; text-align: center; text-transform: uppercase; font: inherit; font-weight: 700; color: var(--ink); background: var(--sheet); border: 2px solid var(--rule); border-radius: 6px; }
+  .fix input.blank { border-color: var(--check); }
+  .replace-row { display: flex; gap: 8px; align-items: center; margin-top: 10px; font-size: .95rem; }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; }
+  .card > .again { margin-top: 10px; }
+  .btn { min-height: 44px; padding: 9px 16px; font: inherit; font-weight: 700; cursor: pointer; color: #fff; background: var(--ink); border: 0; border-radius: 10px; }
+  .btn.quiet { color: var(--ink); background: var(--sheet); border: 2px solid var(--ink); }
+  .btn:disabled { opacity: .5; }
+  .row .msg { margin-top: 8px; font-size: .95rem; }
+  .panel { margin-top: 22px; padding: 14px; background: var(--sheet); border: 1px solid var(--rule); border-radius: 12px; }
+  .panel-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 12px; align-items: center; }
+  .counts { color: var(--muted); font-size: .95rem; }
+  .quick { margin: 8px 0 0; padding: 10px 12px; background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; font-size: .95rem; }
+  .quick strong { font-size: 1.05rem; }
+  .sum { margin-top: 14px; }
+  .big { font-size: 1.6rem; font-weight: 700; line-height: 1.2; }
+  .big small { font-size: .95rem; font-weight: 400; color: var(--muted); }
+  .sum h3 { margin: 16px 0 0; font-size: 1rem; }
+  .qstrip { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; margin-top: 8px; }
+  .q { padding: 6px 0; text-align: center; font-weight: 700; border-radius: 6px; background: var(--done-bg); color: var(--done); }
+  .q small { display: block; font-weight: 400; font-size: .7rem; color: var(--muted); }
+  .q.mid { background: var(--check-bg); color: var(--check); }
+  .q.low { background: var(--wrong-bg); color: var(--wrong); }
+  .q.nokey { background: var(--paper); color: var(--muted); }
+  .weak { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+  .weak li { padding: 8px 10px; border-radius: 8px; background: var(--wrong-bg); }
+  .weak li.mid { background: var(--check-bg); }
+  .group { margin: 14px 0 2px; font-weight: 700; font-size: .95rem; color: var(--muted); }
+  .net { margin: 12px 0 0; padding: 10px 12px; font-size: .95rem; font-weight: 700; background: var(--check-bg); color: var(--check); border-radius: 10px; }
+  .net.off { background: var(--ink); color: #fff; }
+  .net.off .sw { color: #C9D3E6; }
+  .net .linkish { padding: 0 0 0 6px; color: inherit; font-weight: 700; }
+  .tag.waiting { font-size: .8rem; font-weight: 700; color: var(--check); }
+  .stale { display: block; margin-top: 2px; color: var(--check); font-size: .9rem; }
+  .problems { display: grid; gap: 12px; margin-top: 16px; }
+  .problems:empty { display: none; }
+  .card > .actions:empty { display: none; }
+  #install { margin-top: 6px; }
+  @media (max-width: 440px) { main { padding-left: 18px; } .answers, .qstrip { grid-template-columns: repeat(5, 1fr); } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Photo grading<span class="sw">Kusahihisha kwa picha</span></h1>
+
+  <p class="who-line" id="whoLine" hidden>
+    <strong id="whoName"></strong>
+    <button class="linkish" id="change" type="button">Not you? / Si wewe?</button>
+  </p>
+
+  <div class="net" id="net" role="status" hidden></div>
+  <button class="linkish" id="install" type="button" hidden>Add this app to the home screen / Weka kwenye skrini ya mwanzo</button>
+  <p class="help" id="loading" hidden>Setting up this phone…<span class="sw">Inaandaa simu hii…</span></p>
+
+  <div class="step" id="accessStep" hidden>
+    <label class="step-label" for="code"><span>Access code<span class="sw">Msimbo wa kuingia</span></span></label>
+    <p class="help">Open your personal link, or type the code from it.
+      <span class="sw">Fungua kiungo chako, au andika msimbo uliopo ndani yake.</span></p>
+    <input id="code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false">
+    <button class="go" id="codeGo" type="button">Continue<span class="sw">Endelea</span></button>
+    <div class="msg" id="accessMsg" role="alert"></div>
+  </div>
+
+  <div id="work" hidden>
+    <div class="step">
+      <label class="step-label" for="cls"><span class="num">1</span><span>Class<span class="sw">Darasa</span></span></label>
+      <select id="cls"><option value="">Loading…</option></select>
+    </div>
+
+    <div class="step" id="setStep" hidden>
+      <label class="step-label" for="set"><span class="num">2</span><span>Worksheets<span class="sw">Kitabu cha mazoezi</span></span></label>
+      <select id="set"></select>
+    </div>
+
+    <div class="step">
+      <label class="step-label" for="les"><span class="num" id="lesNum">2</span><span>Lesson<span class="sw">Somo</span></span></label>
+      <select id="les" disabled><option value="">Choose a class first</option></select>
+      <p class="help" id="lesHelp" hidden>The next lesson without answers is already chosen.
+        <span class="sw">Somo linalofuata ambalo halina majibu limeshachaguliwa.</span></p>
+      <div class="quick" id="quick" hidden></div>
+    </div>
+
+    <div class="step">
+      <div class="step-label"><span class="num" id="picNum">3</span><span>Photos<span class="sw">Picha</span></span></div>
+      <label class="pick">
+        Take a photo
+        <span class="sw">Piga picha</span>
+        <span class="hint">Lay the slips flat in good light, not overlapping. One photo can hold the whole class.
+          <span class="sw">Panga karatasi sawasawa kwenye mwanga mzuri, zisipishane. Picha moja inaweza kuwa na darasa zima.</span></span>
+        <input id="camera" class="hidden-input" type="file" accept="image/*" capture="environment">
+      </label>
+      <label class="pick" style="margin-top:10px">
+        Choose from gallery
+        <span class="sw">Chagua kutoka kwenye picha</span>
+        <input id="files" class="hidden-input" type="file" accept="image/*" multiple>
+      </label>
+      <div class="thumbs" id="thumbs"></div>
+    </div>
+
+    <button class="go" id="go" disabled>Grade photos<span class="sw">Sahihisha picha</span></button>
+  </div>
+  <div class="msg" id="msg" role="alert"></div>
+
+  <div class="problems" id="problems" aria-live="polite"></div>
+  <div class="results" id="results" aria-live="polite"></div>
+
+  <div class="panel" id="panel" hidden>
+    <div class="panel-top">
+      <div><h2>This lesson<span class="sw">Somo hili</span></h2><div class="counts" id="counts"></div></div>
+      <button class="btn quiet" id="toggle" type="button" aria-expanded="false">Show students / Onyesha wanafunzi</button>
+    </div>
+    <div class="sum" id="summary"></div>
+    <div id="students" hidden></div>
+  </div>
+</main>
+<script>
+  // The Apps Script web app this page talks to. The /exec address stays the same when a new version is deployed.
+  window.WP_API = window.WP_API || 'https://script.google.com/macros/s/AKfycbzBkgoe2qiEP7Zn55-7P4uwUsGTJgmxz_FVUcCOkdMb2zcZoA5qwIk_FemSijP692lf_Q/exec';
+</script>
+<script src="app.js"></script>
+</body>
+</html>
