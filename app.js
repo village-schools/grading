@@ -6,7 +6,7 @@
  * What lives on the phone:
  *   localStorage   access code, last class and worksheet set chosen
  *   IndexedDB kv   "sync": classes, lessons with keys, class lists, saved counts
- *                  "L:class|set|week|day": who had answers when the phone last asked
+ *                  "L:class|set|topic|quiz": who had answers when the phone last asked
  *   IndexedDB photos   one record per photo: waiting, sent, read (with its result) or failed
  *   IndexedDB saves    typed answers and absences that could not be sent yet
  *
@@ -24,7 +24,7 @@ const store = {
 };
 let CODE = store.get('code');
 let SYNC = null;        // { code, hash, fixed: { name, school, classes, sets, rosters }, counts, at }
-let lessons = [];       // [{ week, day, key, done }]
+let lessons = [];       // [{ week (the topic), day (the quiz number), key, name, group, done }]
 let lesson = null;      // { key, count, outOf, students, fresh }
 let picked = [];
 let busy = false;
@@ -237,7 +237,7 @@ $('change').addEventListener('click', async () => {
 function pickClass(restoreSet, was) {
   const c = SYNC.fixed.classes.find(x => x.id === $('cls').value);
   lessons = []; lesson = null; $('panel').hidden = true; $('quick').hidden = true;
-  if (!c) { $('setStep').hidden = true; resetSelect('les', 'Choose a class first'); update(); return; }
+  if (!c) { $('setStep').hidden = true; resetLes('Choose a class first'); update(); return; }
   $('set').innerHTML = c.sets.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
   if (restoreSet && c.sets.some(s => s.id === restoreSet)) $('set').value = restoreSet;
   const many = c.sets.length > 1;
@@ -249,25 +249,50 @@ function pickClass(restoreSet, was) {
 $('cls').addEventListener('change', () => { store.set('cls', $('cls').value); pickClass(); });
 $('set').addEventListener('change', () => { store.set('set', $('set').value); loadLessons(); });
 $('les').addEventListener('change', () => { $('lesHelp').hidden = true; loadLesson(true); });
+$('top').addEventListener('change', () => { if (topicChanged()) loadLesson(true); });
 
-function lessonText(l) { return `Week ${l.week}, Day ${l.day}${l.done ? ' (' + l.done + ' saved)' : ''}`; }
+/* A lesson is a topic plus a quiz number ("Parts of Speech" #1). It is picked in two steps: topic, then quiz. */
+function lessonText(l) { return (l.name ? `#${l.day}: ${l.name}` : `${l.week} #${l.day}`) + (l.done ? ' (' + l.done + ' saved)' : ''); }
+function lessonShort(c) { return `${c.week} #${c.day}`; }
+function lesOption(i) { return $('les').querySelector('option[value="' + i + '"]'); }
+function resetLes(text) { resetSelect('les', text); $('top').innerHTML = ''; $('top').hidden = true; }
+function fillQuizzes() {
+  const t = $('top').value;
+  $('les').innerHTML = lessons.map((l, i) => l.week === t ? `<option value="${i}">${esc(lessonText(l))}</option>` : '').join('');
+  $('les').disabled = false;
+}
+function fillTopics() {
+  const seen = {}, out = [];
+  lessons.forEach(l => { if (!seen[l.week]) { seen[l.week] = true; out.push(`<option value="${esc(l.week)}">${esc(l.group || l.week)}</option>`); } });
+  $('top').innerHTML = out.join('');
+  $('top').hidden = false;
+}
+function chooseLesson(i) { $('top').value = lessons[i].week; fillQuizzes(); $('les').value = String(i); }
+function topicChanged() {
+  const t = $('top').value;
+  let at = lessons.findIndex(l => l.week === t && !l.done);
+  if (at < 0) at = lessons.findIndex(l => l.week === t);
+  if (at < 0) return false;
+  chooseLesson(at);
+  $('lesHelp').hidden = true;
+  return true;
+}
 function buildLessons() {
   const c = { cls: $('cls').value, set: $('set').value };
   const set = SYNC.fixed.sets[c.set];
   const counts = SYNC.counts[c.cls + '|' + c.set] || {};
-  return set ? set.lessons.map(l => ({ week: l[0], day: l[1], key: l[2], done: counts[l[0] + '|' + l[1]] || 0 })) : [];
+  return set ? set.lessons.map(l => ({ week: l[0], day: l[1], key: l[2], name: l[3] || '', group: l[4] || l[0], done: counts[l[0] + '|' + l[1]] || 0 })) : [];
 }
 function loadLessons(was) {
   showMsg(''); lesson = null;
   lessons = buildLessons();
-  if (!lessons.length) { resetSelect('les', 'No lessons in this set yet'); update(); return; }
-  $('les').innerHTML = lessons.map((l, i) => `<option value="${i}">${esc(lessonText(l))}</option>`).join('');
-  $('les').disabled = false;
+  if (!lessons.length) { resetLes('No lessons in this set yet'); update(); return; }
+  fillTopics();
   let at = was ? lessons.findIndex(l => l.week === was.week && l.day === was.day) : -1;
   const chosen = at >= 0;
   if (at < 0) at = lessons.findIndex(l => !l.done);
   if (at < 0) at = lessons.length - 1;
-  $('les').value = String(at);
+  chooseLesson(at);
   $('lesHelp').hidden = chosen;
   loadLesson(true);
 }
@@ -276,7 +301,7 @@ function relabelLessons() {
   if (!lessons.length) return;
   const fresh = buildLessons();
   if (fresh.length !== lessons.length) return;
-  fresh.forEach((l, i) => { lessons[i].done = l.done; if ($('les').options[i]) $('les').options[i].textContent = lessonText(l); });
+  fresh.forEach((l, i) => { lessons[i].done = l.done; const o = lesOption(i); if (o) o.textContent = lessonText(l); });
 }
 
 /* Show the lesson from what the phone has, then ask the server in the background. */
@@ -310,7 +335,7 @@ async function loadLesson(ask, gentle) {
   const i = Number($('les').value);
   if (lessons[i] && (lesson.fresh || queued.length)) {
     lessons[i].done = Math.max(students.filter(s => s.state !== 'none').length, lesson.fresh ? 0 : lessons[i].done);
-    $('les').options[i].textContent = lessonText(lessons[i]);
+    const o = lesOption(i); if (o) o.textContent = lessonText(lessons[i]);
   }
   update();
   if (ask) fetchLesson(c);
@@ -608,7 +633,7 @@ async function renderProblems() {
     const canReplace = /already has answers/.test(s.error || '');
     el.innerHTML =
       `<div class="who">Not saved: ${esc(s.name || s.studentId)}</div>
-       <div class="status">${esc(classLabel(s.ctx.cls))}, week ${esc(s.ctx.week)} day ${esc(s.ctx.day)}. ${esc(s.error)}<span class="sw">Haikuhifadhiwa</span></div>
+       <div class="status">${esc(classLabel(s.ctx.cls))}, ${esc(lessonShort(s.ctx))}. ${esc(s.error)}<span class="sw">Haikuhifadhiwa</span></div>
        <div class="actions">
          ${canReplace ? '<button class="btn replace" type="button">Replace existing answers / Badilisha</button>' : '<button class="btn retry" type="button">Try again / Jaribu tena</button>'}
          <button class="btn quiet remove" type="button">Remove / Ondoa</button>
@@ -640,7 +665,7 @@ function setStatus(card, en, sw) {
 function cardTop(p, extra) {
   return `<div class="card-top">${p.thumb ? `<img src="${p.thumb}" alt="">` : ''}<div><div class="who"></div><div class="status"></div></div>${extra || ''}</div>`;
 }
-function label(p) { return `${classLabel(p.ctx.cls)}, week ${p.ctx.week} day ${p.ctx.day}`; }
+function label(p) { return `${classLabel(p.ctx.cls)}, ${lessonShort(p.ctx)}`; }
 
 function renderCard(p) {
   let card = document.getElementById('card-' + p.id);
