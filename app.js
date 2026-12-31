@@ -68,7 +68,8 @@ function classLabel(id) {
 /* ---------- storage on the phone ---------- */
 let dbp = null;
 function db() {
-  return dbp || (dbp = new Promise((resolve, reject) => {
+  if (dbp) return dbp;
+  const mine = dbp = new Promise((resolve, reject) => {
     const r = indexedDB.open('wp', 1);
     r.onupgradeneeded = () => {
       const d = r.result;
@@ -76,19 +77,33 @@ function db() {
       d.createObjectStore('photos', { keyPath: 'id' });
       d.createObjectStore('saves', { keyPath: 'id', autoIncrement: true });
     };
-    r.onsuccess = () => resolve(r.result);
-    r.onerror = () => reject(r.error);
-  }));
+    r.onsuccess = () => {
+      const d = r.result;
+      // Phones (iPhones especially) close this connection when the app goes to the background,
+      // for example while the camera is open. Forget it so the next use opens a new one.
+      d.onclose = d.onversionchange = () => { try { d.close(); } catch (e) {} if (dbp === mine) dbp = null; };
+      resolve(d);
+    };
+    r.onerror = () => { if (dbp === mine) dbp = null; reject(r.error); };
+    r.onblocked = () => { if (dbp === mine) dbp = null; reject(new Error('Storage on this phone is busy. Close other tabs of this app and try again.')); };
+  });
+  return mine;
 }
-function tx(name, mode, fn) {
+function tx(name, mode, fn, again) {
   return db().then(d => new Promise((resolve, reject) => {
-    const t = d.transaction(name, mode);
+    let t;
+    try { t = d.transaction(name, mode); } catch (e) { reject(e); return; }
     let out;
     const rq = fn(t.objectStore(name));
     if (rq) rq.onsuccess = () => { out = rq.result; };
     t.oncomplete = () => resolve(out);
-    t.onerror = t.onabort = () => reject(t.error);
-  }));
+    t.onerror = t.onabort = () => reject(t.error || new Error('Could not use the storage on this phone.'));
+  })).catch(e => {
+    // The connection had been closed under us: open a new one and try once more.
+    if (again) throw e;
+    dbp = null;
+    return tx(name, mode, fn, true);
+  });
 }
 const idb = {
   get: (s, k) => tx(s, 'readonly', o => o.get(k)),
@@ -411,8 +426,12 @@ $('go').addEventListener('click', async () => {
       const rec = { id: newId(), ctx, name: p.file.name || 'photo.jpg', blob: s.blob, thumb: s.thumb, at: Date.now(), state: 'queued', tries: 0 };
       await idb.put('photos', rec);
       renderCard(rec);
-    } catch (e) { showMsg(errText(e)); }
+    } catch (e) {
+      picked.push(p);   // not stored: keep it chosen so Grade can be tapped again
+      showMsg('That photo could not be kept on this phone. Tap Grade again. / Bonyeza Sahihisha tena. (' + errText(e) + ')');
+    }
   }
+  $('thumbs').innerHTML = picked.map(p => `<img src="${p.url}" alt="">`).join('');
   busy = false; update(); setNet();
   pump();
 });
