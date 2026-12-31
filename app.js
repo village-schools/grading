@@ -326,7 +326,8 @@ async function loadLesson(ask, gentle) {
   queued.forEach(q => {
     const s = students.find(x => x.id === q.studentId);
     if (!s) return;
-    if (q.absent) Object.assign(s, { state: 'absent', answers: undefined, score: undefined, waiting: true });
+    if (q.clear) Object.assign(s, { state: 'none', answers: undefined, score: undefined, waiting: true });
+    else if (q.absent) Object.assign(s, { state: 'absent', answers: undefined, score: undefined, waiting: true });
     else Object.assign(s, { state: 'done', answers: clean(q.answers, key.length), score: scoreOf(clean(q.answers, key.length), key), waiting: true });
   });
   lesson = { key, count: key.length, outOf: key.filter(k => k !== '-').length, students, fresh: cached ? cached.at : 0 };
@@ -375,12 +376,39 @@ function refreshLesson(ctx, ask, gentle) {
 async function saveAnswers(ctx, rec) {
   const args = [CODE, ctx.cls, ctx.set, ctx.week, ctx.day, rec.studentId, rec.answers, !!rec.replace, !!rec.absent, rec.jobId || '', rec.slipNo == null ? -1 : rec.slipNo];
   try {
+    // A "remove answers" for this student is still waiting on the phone: it must reach the server first.
+    if (await queuedFor(ctx, rec.studentId, s => s.clear)) throw drop();
     const saved = await api('tSave', args);
     await remember(ctx, [saved]);
     return { sent: true, saved };
   } catch (e) {
     if (!dropped(e)) throw e;
     await idb.put('saves', Object.assign({}, rec, { ctx: { cls: ctx.cls, set: ctx.set, week: ctx.week, day: ctx.day }, at: Date.now(), state: 'queued' }));
+    setNet();
+    pumpSoon();
+    return { sent: false };
+  }
+}
+/* Is something for this student and lesson still waiting on the phone? */
+async function queuedFor(ctx, studentId, test) {
+  try {
+    return (await idb.all('saves')).some(s => s.state === 'queued' && s.studentId === studentId && sameLesson(s.ctx, ctx) && (!test || test(s)));
+  } catch (e) { return false; }
+}
+/*
+ * Remove one student's answers or absent mark: the student goes back to "No answers".
+ * Like saveAnswers, it is kept on the phone and sent later when there is no connection.
+ */
+async function clearAnswers(ctx, rec) {
+  try {
+    // Answers for this student that are still waiting must reach the server first, or they would come back.
+    if (await queuedFor(ctx, rec.studentId)) throw drop();
+    await api('tClear', [CODE, ctx.cls, ctx.set, ctx.week, ctx.day, rec.studentId]);
+    await remember(ctx, [{ id: rec.studentId, state: 'none' }]);
+    return { sent: true };
+  } catch (e) {
+    if (!dropped(e)) throw e;
+    await idb.put('saves', { studentId: rec.studentId, name: rec.name, clear: true, ctx: { cls: ctx.cls, set: ctx.set, week: ctx.week, day: ctx.day }, at: Date.now(), state: 'queued' });
     setNet();
     pumpSoon();
     return { sent: false };
@@ -496,7 +524,9 @@ async function pump() {
 
 async function sendSave(s) {
   try {
-    const saved = await api('tSave', [CODE, s.ctx.cls, s.ctx.set, s.ctx.week, s.ctx.day, s.studentId, s.answers, !!s.replace, !!s.absent, s.jobId || '', s.slipNo == null ? -1 : s.slipNo]);
+    const saved = s.clear
+      ? (await api('tClear', [CODE, s.ctx.cls, s.ctx.set, s.ctx.week, s.ctx.day, s.studentId]), { id: s.studentId, state: 'none' })
+      : await api('tSave', [CODE, s.ctx.cls, s.ctx.set, s.ctx.week, s.ctx.day, s.studentId, s.answers, !!s.replace, !!s.absent, s.jobId || '', s.slipNo == null ? -1 : s.slipNo]);
     await idb.del('saves', s.id);
     await remember(s.ctx, [saved]);
     if (s.jobId) await markSlip(s.jobId, s.slipNo, saved, false);
@@ -632,7 +662,7 @@ async function renderProblems() {
     el.className = 'card fail';
     const canReplace = /already has answers/.test(s.error || '');
     el.innerHTML =
-      `<div class="who">Not saved: ${esc(s.name || s.studentId)}</div>
+      `<div class="who">${s.clear ? 'Not removed' : 'Not saved'}: ${esc(s.name || s.studentId)}</div>
        <div class="status">${esc(classLabel(s.ctx.cls))}, ${esc(lessonShort(s.ctx))}. ${esc(s.error)}<span class="sw">Haikuhifadhiwa</span></div>
        <div class="actions">
          ${canReplace ? '<button class="btn replace" type="button">Replace existing answers / Badilisha</button>' : '<button class="btn retry" type="button">Try again / Jaribu tena</button>'}
@@ -937,6 +967,7 @@ function studentRow(s) {
       `<div class="actions">
          <button class="btn save" type="button">Save / Hifadhi</button>
          ${s.state === 'absent' ? '' : '<button class="btn quiet absent" type="button">Mark absent / Hakuwepo</button>'}
+         ${s.state === 'none' ? '' : `<button class="btn quiet clear" type="button">${s.state === 'absent' ? 'Remove absent mark / Ondoa alama ya hakuwepo' : 'Remove answers / Futa majibu'}</button>`}
        </div><div class="msg" role="alert"></div>`;
     wireBoxes(edit);
     const ctx = cur();
@@ -956,6 +987,22 @@ function studentRow(s) {
     edit.querySelector('.save').addEventListener('click', () => send(false));
     const ab = edit.querySelector('.absent');
     if (ab) ab.addEventListener('click', () => send(true));
+    const cl = edit.querySelector('.clear');
+    if (cl) cl.addEventListener('click', async () => {
+      const out = edit.querySelector('.msg');
+      out.textContent = '';
+      if (!confirm(s.state === 'absent'
+        ? `Remove the absent mark for ${s.name}? They go back to "No answers".\n\nOndoa alama ya hakuwepo ya ${s.name}?`
+        : `Remove the saved answers for ${s.name}? They go back to "No answers".\n\nFuta majibu ya ${s.name}? Ataonekana kama hana majibu.`)) return;
+      edit.querySelectorAll('.btn').forEach(b => { b.disabled = true; });
+      try {
+        await clearAnswers(ctx, { studentId: s.id, name: s.name });
+        refreshLesson(ctx, false);
+      } catch (e) {
+        out.textContent = errText(e);
+        edit.querySelectorAll('.btn').forEach(b => { b.disabled = false; });
+      }
+    });
   });
   return d;
 }
